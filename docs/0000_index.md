@@ -16,7 +16,7 @@
 | 0007 | [サーヴァント一覧画面実装（/servants）](0007_servant_list_screen.md) | 【☑️】 |
 | 0008 | [所持サーヴァント一覧画面実装（/my-servants）](0008_my_servants_screen.md) | 【☑️】 |
 | 0009 | [サーヴァント詳細画面実装（/servants/[id]）](0009_servant_detail_screen.md) | 【☑️】 |
-| 0010 | [Vercel + Railway へデプロイ](0010_deploy.md) | 【 】 |
+| 0010 | [Vercel + Railway へデプロイ](0010_deploy.md) | 【☑️】（メール送信・本番テストユーザー削除は残課題） |
 | 0011 | [育成状況の編集機能（所持サーヴァント詳細ページ）](0011_growth_status_edit.md) | 【☑️】 |
 | 0012 | [サーヴァント一覧ページからの登録解除](0012_unregister_from_list.md) | 【☑️】 |
 

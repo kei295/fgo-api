@@ -197,10 +197,18 @@ Next.jsとLaravelを同一ドメイン（またはサブドメイン）に配置
 | データベース | Railway（MySQL） | Laravelと同一プロジェクト内で管理 |
 
 ### ドメイン・CORS設定の注意点
-Vercel（フロント）と Railway（Laravel API）はドメインが異なるため、CORSの設定が必要。
-Laravel側で `config/cors.php` に許可オリジンを設定する。SanctumのCookieベース認証を使う場合は
-フロントとバックでサブドメインを揃えることが理想だが、ポートフォリオ用途では
-`stateful_domains` 設定で対応する。
+Vercel（フロント）と Railway（Laravel API）はドメインが異なり、そのままではSanctumのCookieが
+サードパーティ扱いになる（XSRF-TOKENもフロントのJSから読めない）。そのため、ブラウザからは同一オリジンの
+`/backend/*` を呼び、Next.jsの `next.config.ts` のrewriteでRailwayのAPI（環境変数 `API_PROXY_TARGET`）へ中継する。
+ブラウザからは同一サイトに見えるため、CORSは実質不要。Laravel側は `SANCTUM_STATEFUL_DOMAINS` に
+Vercelのドメインを設定し、プロキシ配下で動くため `trustProxies(at: '*')` を有効にしている。
+
+| 環境 | フロント | API |
+|---|---|---|
+| 本番 | https://fgo-web.vercel.app | https://fgo-api-production.up.railway.app（Railwayプロジェクト `believable-wisdom`） |
+
+週次の差分同期は、Railwayのcronサービス `fgo-sync` が `php artisan servants:sync` を直接実行する
+（Cron Schedule `0 18 * * 0` = 日本時間 月曜3:00。起動コマンドは環境変数 `RAILPACK_START_CMD` で指定）。
 
 ## ロードマップ
 
