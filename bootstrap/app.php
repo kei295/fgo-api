@@ -14,6 +14,9 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
+        // Railway（およびVercelのrewrite）の手前のプロキシでHTTPSが終端されるため、
+        // X-Forwarded-* ヘッダーを信頼して https / 元のホストを正しく認識させる
+        $middleware->trustProxies(at: '*');
         // 本APIにはweb用のlogin画面が存在しないため、未認証時にredirect()->route('login')へ
         // 飛ばそうとして例外になるのを防ぎ、常にJSONで401を返す
         $middleware->redirectGuestsTo(fn () => null);
