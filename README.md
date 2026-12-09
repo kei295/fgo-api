@@ -1,90 +1,122 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# FGO 手持ちサーヴァント管理サービス — API（Laravel）
 
-## FGO 手持ちサーヴァント管理サービス（Laravel API）
+Fate/Grand Order（FGO）の手持ちサーヴァントを登録・管理できる Web サービスのバックエンドです。
+フロントエンドは [fgo-web](https://github.com/kei295/fgo-web)（Next.js）です。
 
-仕様の詳細は [`CLAUDE.md`](./CLAUDE.md)、開発チケットは [`docs/`](./docs) を参照。
+- **アプリ**: https://fgo-web.vercel.app
+- **API**: https://fgo-api-production.up.railway.app （ブラウザからは直接呼ばず、フロント経由で中継します）
 
-### サーヴァントマスターデータの同期
+## 主な機能
 
-`servants` テーブルはAtlas Academy API（https://api.atlasacademy.io）のJPリージョンのデータを
-キャッシュしたものです。以下の2つの方法で同期する。
+- メールアドレスとパスワードによる新規登録・ログイン・ログアウト・パスワードリセット（Laravel Sanctum の SPA 認証）
+- 手持ちサーヴァントの一覧取得・登録・削除
+- 育成状況の更新（レベル・スキル1〜3・宝具レベル・絆レベル）
+- Atlas Academy API からサーヴァントのマスターデータを取得する Seeder と、週1回の差分同期コマンド
 
-**初回投入（全件取得）**
+## 技術スタック
+
+| 分類 | 技術 |
+|---|---|
+| 言語 / フレームワーク | PHP 8.4 / Laravel 13 |
+| 認証 | Laravel Sanctum（Cookie ベースの SPA 認証） |
+| DB | MySQL（本番）/ SQLite（ローカル・テスト） |
+| 外部 API | [Atlas Academy API](https://api.atlasacademy.io)（FGO のゲームデータ、JP） |
+| テスト / 整形 | PHPUnit / Laravel Pint |
+| デプロイ | Railway（API・MySQL・cron） |
+
+## システム構成
+
+```mermaid
+flowchart LR
+    Browser[ブラウザ] -->|/backend/*| Vercel[Next.js<br/>Vercel]
+    Vercel -->|rewrite で中継| API[Laravel API<br/>Railway]
+    API --> DB[(MySQL<br/>Railway)]
+    Cron[cron: fgo-sync<br/>週1回] -->|servants:sync| DB
+    Cron -.->|取得| Atlas[Atlas Academy API]
+    Vercel -.->|画面表示用データ| Atlas
+```
+
+Vercel（フロント）と Railway（API）はドメインが異なるため、そのままでは Sanctum の Cookie が
+サードパーティ Cookie として扱われます。そこで、ブラウザからは同じオリジンの `/backend/*` を呼び、
+Next.js の rewrite で Railway へ中継する構成にしています。ブラウザから見ると同じサイトとの通信になるため、
+セッション Cookie と XSRF-TOKEN Cookie をそのまま扱えます。Laravel 側はプロキシの内側で動くため、
+`trustProxies(at: '*')` を有効にしています（`bootstrap/app.php`）。
+
+## API
+
+| メソッド | エンドポイント | 説明 | 認証 |
+|---|---|---|---|
+| POST | `/api/register` | 新規登録 | 不要 |
+| POST | `/api/login` | ログイン | 不要 |
+| POST | `/api/forgot-password` | パスワードリセットメール送信 | 不要 |
+| POST | `/api/reset-password` | パスワードリセット実行 | 不要 |
+| POST | `/api/logout` | ログアウト | 必要 |
+| GET | `/api/user` | ログインユーザー情報 | 必要 |
+| GET | `/api/servants` | 手持ちサーヴァント一覧 | 必要 |
+| POST | `/api/servants` | 手持ちに追加 | 必要 |
+| PATCH | `/api/servants/{servant_id}` | 育成状況の更新 | 必要 |
+| DELETE | `/api/servants/{servant_id}` | 手持ちから削除 | 必要 |
+
+## データベース
+
+| テーブル | 内容 |
+|---|---|
+| `users` | ユーザー（Laravel 標準） |
+| `servants` | Atlas Academy API のマスターデータのキャッシュ（ID は Atlas Academy のサーヴァント ID） |
+| `user_servants` | ユーザーごとの所持・育成状況（`user_id` と `servant_id` の組はユニーク） |
+
+カラムの詳細は [`CLAUDE.md`](./CLAUDE.md) を参照してください。
+
+## ローカル環境での起動
+
+必要なもの: PHP 8.4 以上、Composer
 
 ```bash
+git clone https://github.com/kei295/fgo-api.git
+cd fgo-api
+composer install
+cp .env.example .env
+php artisan key:generate
+touch database/database.sqlite
+php artisan migrate
+
+# サーヴァントのマスターデータを投入（Atlas Academy API から全件取得するため数分かかります）
 php artisan db:seed --class=ServantSeeder
+
+php artisan serve --port=8000
 ```
 
-既存レコードはID（Atlas AcademyのサーヴァントID）でupsertされるため、再実行しても安全。
+フロントエンド（fgo-web）を `http://localhost:3000` で起動すると、ブラウザから利用できます。
+別のポートで動かす場合は、`.env` の `FRONTEND_URL`・`FRONTEND_URLS`・`SANCTUM_STATEFUL_DOMAINS` を合わせて変更してください。
 
-**新サーヴァント追加時の手動同期**
+パスワードリセットのメールは、ローカルでは送信されずに `storage/logs/laravel.log` へ出力されます（`MAIL_MAILER=log`）。
 
-ゲーム本体に新サーヴァントが追加された際、週次の自動同期（後述）を待たずに反映したい場合は
-以下のコマンドを実行する。`servants` テーブルに存在しないIDのみを検知し、新規登録する。
+## サーヴァントマスターデータの同期
+
+`servants` テーブルは、Atlas Academy API の JP リージョンのデータをキャッシュしたものです。
+
+| 方法 | コマンド | 内容 |
+|---|---|---|
+| 初回投入 | `php artisan db:seed --class=ServantSeeder` | 全件を取得して upsert します。再実行しても安全です |
+| 差分同期 | `php artisan servants:sync` | `servants` テーブルにない ID だけを検知して追加します |
+
+差分同期は `routes/console.php` でスケジューラに週1回として登録しています。
+本番（Railway）では cron サービス `fgo-sync` が `php artisan servants:sync` を直接実行します
+（スケジュール `0 18 * * 0`、日本時間で毎週月曜 3:00）。
+
+## テスト
 
 ```bash
-php artisan servants:sync
+composer test        # または php artisan test
+./vendor/bin/pint    # コード整形
 ```
 
-**自動差分同期**
+## ドキュメント
 
-`routes/console.php` に `Schedule::command('servants:sync')->weekly();` を登録済み。
-本番環境（Railway）では `schedule:run` を1分間隔のcronで実行することで、週1回自動的に
-新サーヴァントの追加チェックが行われる。
+- [`CLAUDE.md`](./CLAUDE.md) — 仕様（画面・DB・API・認証・デプロイ構成）
+- [`docs/`](./docs) — 開発チケット（[一覧](./docs/0000_index.md)）
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+## データの出典
 
-## About Laravel
-
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
-
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
-```
-
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
-
-## Contributing
-
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
-
-## Code of Conduct
-
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
-
-## Security Vulnerabilities
-
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+サーヴァントのデータと画像は [Atlas Academy](https://atlasacademy.io) の API を利用しています。
+本サービスは個人のポートフォリオで、TYPE-MOON / FGO PROJECT とは関係ありません。
